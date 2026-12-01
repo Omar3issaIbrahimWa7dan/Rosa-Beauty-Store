@@ -32,7 +32,6 @@ const DEFAULT_SETTINGS = {
   waDisplay: '01040229576',
   waIntl: '201040229576',
   holdSeconds: 4,
-  password: '1234',
   heroImage: DEFAULT_HERO_IMAGE
 };
 
@@ -81,12 +80,27 @@ themeToggleBtn.addEventListener('click', () => {
 });
 
 // Save Helpers
-function saveProducts() {
-  localStorage.setItem('rosa_products_v8', JSON.stringify(products));
+async function saveProducts() {
+  if (!isOwnerMode || !rosaSupabase) return;
+  const rows = products.map((product, index) => ({
+    id: String(product.id), data: product, sort_order: index
+  }));
+  const { error: deleteError } = await rosaSupabase.from('store_products').delete().neq('id', '');
+  if (deleteError) { showToast('تعذر حذف البيانات القديمة: ' + deleteError.message); return; }
+  if (rows.length) {
+    const { error } = await rosaSupabase.from('store_products').upsert(rows);
+    if (error) showToast('تعذر حفظ المنتجات: ' + error.message);
+  }
 }
 
-function saveSettings() {
-  localStorage.setItem('rosa_settings_v8', JSON.stringify(settings));
+async function saveSettings() {
+  if (!isOwnerMode || !rosaSupabase) return;
+  const cleanSettings = { ...settings };
+  delete cleanSettings.password;
+  const { error } = await rosaSupabase.from('store_settings').upsert({
+    id: 1, data: cleanSettings, updated_at: new Date().toISOString()
+  });
+  if (error) showToast('تعذر حفظ الإعدادات: ' + error.message);
 }
 
 function saveCart() {
@@ -267,6 +281,7 @@ function startHold() {
   holdTimer = setTimeout(() => {
     clearInterval(holdInterval);
     holdProgress.style.width = '0%';
+    document.getElementById('ownerEmailInput').value = '';
     document.getElementById('ownerPasswordInput').value = '';
     document.getElementById('loginErrorMsg').classList.add('hidden');
     document.getElementById('ownerLoginModal').classList.remove('hidden');
@@ -285,26 +300,50 @@ secretLogo.addEventListener('touchstart', startHold, { passive: true });
   secretLogo.addEventListener(evt, cancelHold);
 });
 
-// Owner Login Submit
-document.getElementById('ownerLoginForm').addEventListener('submit', (e) => {
+// Secure owner authentication via Supabase Auth
+async function activateOwnerSession(user) {
+  if (!user || user.id !== ROSA_OWNER_UID) {
+    await rosaSupabase.auth.signOut();
+    isOwnerMode = false;
+    ownerInlineBar.classList.add('hidden');
+    return false;
+  }
+  isOwnerMode = true;
+  await loadSharedStoreData(true);
+  document.getElementById('ownerLoginModal').classList.add('hidden');
+  ownerInlineBar.classList.remove('hidden');
+  renderProducts(searchInput.value);
+  showToast('تم تسجيل دخول المالك بنجاح');
+  return true;
+}
+
+document.getElementById('ownerLoginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const entered = document.getElementById('ownerPasswordInput').value;
-  if (entered === settings.password) {
-    isOwnerMode = true;
-    document.getElementById('ownerLoginModal').classList.add('hidden');
-    ownerInlineBar.classList.remove('hidden');
-    renderProducts(searchInput.value);
-    showToast('تم تفعيل وضع المالك بنجاح');
-  } else {
-    document.getElementById('loginErrorMsg').classList.remove('hidden');
+  const email = document.getElementById('ownerEmailInput').value.trim();
+  const password = document.getElementById('ownerPasswordInput').value;
+  const errorEl = document.getElementById('loginErrorMsg');
+  const submit = document.querySelector('#ownerLoginForm button[type="submit"]');
+  submit.disabled = true;
+  errorEl.classList.add('hidden');
+  const { data, error } = await rosaSupabase.auth.signInWithPassword({ email, password });
+  submit.disabled = false;
+  if (error) {
+    errorEl.textContent = 'تعذر تسجيل الدخول. راجع الإيميل وكلمة المرور.';
+    errorEl.classList.remove('hidden');
+    return;
+  }
+  if (!(await activateOwnerSession(data.user))) {
+    errorEl.textContent = 'هذا الحساب غير مصرح له بإدارة المتجر.';
+    errorEl.classList.remove('hidden');
   }
 });
 
-document.getElementById('exitOwnerModeBtn').addEventListener('click', () => {
+document.getElementById('exitOwnerModeBtn').addEventListener('click', async () => {
+  await rosaSupabase.auth.signOut();
   isOwnerMode = false;
   ownerInlineBar.classList.add('hidden');
   renderProducts(searchInput.value);
-  showToast('تم الخروج من وضع التعديل');
+  showToast('تم تسجيل الخروج من لوحة الإدارة');
 });
 
 // Owner: Add / Edit Product
@@ -389,7 +428,6 @@ document.getElementById('openSettingsBtn').addEventListener('click', () => {
   document.getElementById('settingWaDisplay').value = settings.waDisplay;
   document.getElementById('settingWaIntl').value = settings.waIntl;
   document.getElementById('settingHoldSeconds').value = settings.holdSeconds;
-  document.getElementById('settingPassword').value = settings.password;
   document.getElementById('settingsModal').classList.remove('hidden');
 });
 
@@ -398,7 +436,6 @@ document.getElementById('settingsForm').addEventListener('submit', (e) => {
   const waDisplay = document.getElementById('settingWaDisplay').value.trim();
   const waIntl = document.getElementById('settingWaIntl').value.trim();
   const holdSeconds = Number(document.getElementById('settingHoldSeconds').value) || 4;
-  const password = document.getElementById('settingPassword').value.trim() || '1234';
   const urlVal = document.getElementById('settingHeroImage').value.trim();
   const fileInput = document.getElementById('settingHeroImageFile');
 
@@ -406,7 +443,6 @@ document.getElementById('settingsForm').addEventListener('submit', (e) => {
     settings.waDisplay = waDisplay;
     settings.waIntl = waIntl;
     settings.holdSeconds = holdSeconds;
-    settings.password = password;
     if (finalHeroImg) {
       settings.heroImage = finalHeroImg;
     }
@@ -465,7 +501,57 @@ document.querySelectorAll('[data-close]').forEach(btn => {
   });
 });
 
+// Supabase shared store configuration
+const ROSA_SUPABASE_URL = 'https://udkxvusnwfzxsmibhuww.supabase.co';
+const ROSA_SUPABASE_KEY = 'sb_publishable_llBfug0zq5d95yX-XWE-3Q_hXvFY6Lo';
+const ROSA_OWNER_UID = 'c478ae1b-2257-4513-87fd-55ca70a09d50';
+const rosaSupabase = window.supabase.createClient(ROSA_SUPABASE_URL, ROSA_SUPABASE_KEY);
+
+async function loadSharedStoreData(seedIfEmpty = false) {
+  const [{ data: productRows, error: productError }, { data: settingRows, error: settingError }] = await Promise.all([
+    rosaSupabase.from('store_products').select('id,data,sort_order').order('sort_order'),
+    rosaSupabase.from('store_settings').select('data').eq('id', 1).maybeSingle()
+  ]);
+  if (productError || settingError) {
+    console.error('ROSA shared data load failed', productError || settingError);
+    showToast('تعذر تحميل بيانات المتجر المشتركة');
+    return;
+  }
+  if (productRows && productRows.length) {
+    products = productRows.map(row => row.data).filter(Boolean);
+  } else if (seedIfEmpty && isOwnerMode) {
+    const legacyProducts = JSON.parse(localStorage.getItem('rosa_products_v8') || 'null');
+    products = Array.isArray(legacyProducts) && legacyProducts.length ? legacyProducts : [...DEFAULT_PRODUCTS];
+    await saveProducts();
+  } else {
+    products = [...DEFAULT_PRODUCTS];
+  }
+  if (settingRows && settingRows.data) {
+    settings = { ...DEFAULT_SETTINGS, ...settingRows.data };
+  } else if (seedIfEmpty && isOwnerMode) {
+    const legacySettings = JSON.parse(localStorage.getItem('rosa_settings_v8') || 'null');
+    settings = { ...DEFAULT_SETTINGS, ...(legacySettings || {}) };
+    delete settings.password;
+    await saveSettings();
+  } else {
+    settings = { ...DEFAULT_SETTINGS };
+  }
+  applyStoreSettings();
+  renderProducts(searchInput.value);
+}
+
+async function initializeRosaStore() {
+  applyStoreSettings();
+  renderProducts();
+  updateCartUI();
+  await loadSharedStoreData(false);
+  const { data: { session } } = await rosaSupabase.auth.getSession();
+  if (session && session.user) await activateOwnerSession(session.user);
+  rosaSupabase.channel('rosa-store-live')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'store_products' }, () => loadSharedStoreData(false))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'store_settings' }, () => loadSharedStoreData(false))
+    .subscribe();
+}
+
 // Init
-applyStoreSettings();
-renderProducts();
-updateCartUI();
+initializeRosaStore();
