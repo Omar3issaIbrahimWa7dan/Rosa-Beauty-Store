@@ -287,10 +287,10 @@
         <button class="close-btn" data-close="ownerLoginModal">&times;</button>
       </div>
       <form id="ownerLoginForm">
-        <p class="modal-hint">أدخلي الرقم السري للتحكم في المنتجات والأسعار.</p>
-        <input type="password" id="ownerPasswordInput" class="form-control" placeholder="الرقم السري (الافتراضي: 1234)"
-          required />
-        <p class="error-msg hidden" id="loginErrorMsg">الرقم السري غير صحيح!</p>
+        <p class="modal-hint">سجّل الدخول بإيميلك وكلمة مرور حساب الإدارة.</p>
+        <input type="email" id="ownerEmailInput" class="form-control" placeholder="البريد الإلكتروني" autocomplete="username" required />
+        <input type="password" id="ownerPasswordInput" class="form-control" placeholder="كلمة المرور" autocomplete="current-password" required style="margin-top:10px;" />
+        <p class="error-msg hidden" id="loginErrorMsg">بيانات الدخول غير صحيحة.</p>
         <button type="submit" class="btn-primary full-width">دخول</button>
       </form>
     </div>
@@ -359,10 +359,6 @@
           <label>مدة الضغط المطول لفتح لوحة التحكم (بالثواني)</label>
           <input type="number" id="settingHoldSeconds" class="form-control" min="2" max="60" value="4" required />
         </div>
-        <div class="form-group">
-          <label>تغيير الرقم السري للمالك</label>
-          <input type="text" id="settingPassword" class="form-control" required />
-        </div>
         <button type="submit" class="btn-primary full-width">حفظ الإعدادات</button>
         <button type="button" id="resetDefaultBtn" class="btn-secondary full-width" style="margin-top:10px;">
           استعادة المنتجات والبيانات الافتراضية
@@ -374,6 +370,7 @@
   <!-- Toast Notification -->
   <div class="toast" id="toastMsg"></div>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="app.js"></script>
 </body>
 
