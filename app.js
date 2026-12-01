@@ -81,26 +81,51 @@ themeToggleBtn.addEventListener('click', () => {
 
 // Save Helpers
 async function saveProducts() {
-  if (!isOwnerMode || !rosaSupabase) return;
-  const rows = products.map((product, index) => ({
-    id: String(product.id), data: product, sort_order: index
-  }));
-  const { error: deleteError } = await rosaSupabase.from('store_products').delete().neq('id', '');
-  if (deleteError) { showToast('تعذر حذف البيانات القديمة: ' + deleteError.message); return; }
-  if (rows.length) {
-    const { error } = await rosaSupabase.from('store_products').upsert(rows);
-    if (error) showToast('تعذر حفظ المنتجات: ' + error.message);
+  if (!isOwnerMode || !rosaSupabase) {
+    showToast('سجّل دخولك كمالك أولاً قبل حفظ المنتجات');
+    return false;
   }
+  const { data: { user }, error: authError } = await rosaSupabase.auth.getUser();
+  if (authError || !user || user.id !== ROSA_OWNER_UID) {
+    showToast('انتهت جلسة الإدارة. سجّل الدخول مرة أخرى');
+    return false;
+  }
+  const rows = products.map((product, index) => ({
+    id: String(product.id), data: product, sort_order: index,
+    updated_at: new Date().toISOString()
+  }));
+  const { error } = await rosaSupabase.from('store_products').upsert(rows, { onConflict: 'id' });
+  if (error) {
+    console.error('ROSA product save failed:', error);
+    showToast('فشل حفظ المنتجات: ' + error.message);
+    return false;
+  }
+  showToast('تم حفظ المنتجات على قاعدة البيانات بنجاح');
+  return true;
 }
 
 async function saveSettings() {
-  if (!isOwnerMode || !rosaSupabase) return;
+  if (!isOwnerMode || !rosaSupabase) {
+    showToast('سجّل دخولك كمالك أولاً قبل حفظ الإعدادات');
+    return false;
+  }
+  const { data: { user }, error: authError } = await rosaSupabase.auth.getUser();
+  if (authError || !user || user.id !== ROSA_OWNER_UID) {
+    showToast('انتهت جلسة الإدارة. سجّل الدخول مرة أخرى');
+    return false;
+  }
   const cleanSettings = { ...settings };
   delete cleanSettings.password;
   const { error } = await rosaSupabase.from('store_settings').upsert({
     id: 1, data: cleanSettings, updated_at: new Date().toISOString()
   });
-  if (error) showToast('تعذر حفظ الإعدادات: ' + error.message);
+  if (error) {
+    console.error('ROSA settings save failed:', error);
+    showToast('فشل حفظ الإعدادات: ' + error.message);
+    return false;
+  }
+  showToast('تم حفظ إعدادات المتجر بنجاح');
+  return true;
 }
 
 function saveCart() {
@@ -369,12 +394,17 @@ window.openEditProduct = function(productId) {
   document.getElementById('productFormModal').classList.remove('hidden');
 };
 
-window.deleteProduct = function(productId) {
+window.deleteProduct = async function(productId) {
   if (!confirm('هل أنت متأكد من حذف هذا المنتج؟')) return;
-  products = products.filter(p => p.id !== productId);
-  saveProducts();
+  const { error } = await rosaSupabase.from('store_products').delete().eq('id', String(productId));
+  if (error) {
+    console.error('ROSA product delete failed:', error);
+    showToast('فشل حذف المنتج: ' + error.message);
+    return;
+  }
+  products = products.filter(p => String(p.id) !== String(productId));
   renderProducts(searchInput.value);
-  showToast('تم حذف المنتج');
+  showToast('تم حذف المنتج من المتجر بنجاح');
 };
 
 document.getElementById('productForm').addEventListener('submit', (e) => {
@@ -387,14 +417,13 @@ document.getElementById('productForm').addEventListener('submit', (e) => {
   const urlVal = document.getElementById('prodImageUrl').value.trim();
   const fileInput = document.getElementById('prodImageFile');
 
-  const finalizeSave = (finalImage) => {
+  const finalizeSave = async (finalImage) => {
     const imgToUse = finalImage || 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?auto=format&fit=crop&w=700&q=85';
     if (editId) {
       const idx = products.findIndex(p => p.id === editId);
       if (idx !== -1) {
         products[idx] = { id: editId, name, desc, size, price, image: imgToUse };
       }
-      showToast('تم تحديث المنتج بنجاح');
     } else {
       products.push({
         id: 'prod-' + Date.now(),
@@ -404,9 +433,9 @@ document.getElementById('productForm').addEventListener('submit', (e) => {
         price,
         image: imgToUse
       });
-      showToast('تمت إضافة المنتج الجديد');
     }
-    saveProducts();
+    const saved = await saveProducts();
+    if (!saved) return;
     renderProducts(searchInput.value);
     document.getElementById('productFormModal').classList.add('hidden');
   };
@@ -439,17 +468,17 @@ document.getElementById('settingsForm').addEventListener('submit', (e) => {
   const urlVal = document.getElementById('settingHeroImage').value.trim();
   const fileInput = document.getElementById('settingHeroImageFile');
 
-  const finalizeSettings = (finalHeroImg) => {
+  const finalizeSettings = async (finalHeroImg) => {
     settings.waDisplay = waDisplay;
     settings.waIntl = waIntl;
     settings.holdSeconds = holdSeconds;
     if (finalHeroImg) {
       settings.heroImage = finalHeroImg;
     }
-    saveSettings();
+    const saved = await saveSettings();
+    if (!saved) return;
     applyStoreSettings();
     document.getElementById('settingsModal').classList.add('hidden');
-    showToast('تم حفظ إعدادات المتجر والصورة الجانبية');
   };
 
   if (fileInput.files && fileInput.files[0]) {
@@ -461,12 +490,13 @@ document.getElementById('settingsForm').addEventListener('submit', (e) => {
   }
 });
 
-document.getElementById('resetDefaultBtn').addEventListener('click', () => {
+document.getElementById('resetDefaultBtn').addEventListener('click', async () => {
   if (!confirm('استعادة المنتجات ورقم الواتساب الافتراضي (01040229576)؟')) return;
   products = [...DEFAULT_PRODUCTS];
   settings = { ...DEFAULT_SETTINGS };
-  saveProducts();
-  saveSettings();
+  const productsSaved = await saveProducts();
+  const settingsSaved = await saveSettings();
+  if (!productsSaved || !settingsSaved) return;
   applyStoreSettings();
   renderProducts();
   document.getElementById('settingsModal').classList.add('hidden');
